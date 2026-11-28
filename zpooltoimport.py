@@ -122,6 +122,69 @@ def heldelsewhere(pool):
  return ''
 
 
+def tcpalive(*ips):
+ # True when any of <ips> accepts a TCP connection on the etcd (2379) or ssh (22) port within 3 s (same test as heartbeat.py)
+ import socket
+ for ip in ips:
+  if not ip or str(ip) in ('_1', '-1', 'None', ''):
+   continue
+  for port in (2379, 22):
+   try:
+    with socket.create_connection((str(ip), port), timeout=3):
+     return True
+   except Exception:
+    pass
+ return False
+
+
+def labelowner(impdir):
+ # QSD5.393: the host that has the pool imported, read from the ZFS label of a member device ('' when the label says the
+ # pool was exported / destroyed, or it cannot be read).  zdb -l only reads the label from the device (no pool is opened).
+ import glob
+ devs = sorted(glob.glob(impdir+'/*-part1')) + sorted(glob.glob(impdir+'/*'))
+ for dev in devs:
+  try:
+   out = subprocess.run(['zdb','-l',dev],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20).stdout.decode('utf-8','replace')
+  except Exception:
+   continue
+  state, host = '', ''
+  for line in out.split(chr(10)):
+   line = line.strip()
+   if line.startswith('state:') and not state:
+    state = line.split(':',1)[1].strip()
+   elif line.startswith('hostname:') and not host:
+    host = line.split(':',1)[1].strip().strip("'")
+  if state or host:
+   return host if state == '0' else ''     # 0 = POOL_STATE_ACTIVE (imported somewhere)
+ return ''
+
+
+def ownerisalive(pool, impdir):
+ # QSD5.393 (test 615 QX-016, split brain): the etcd keys of the owner (pools/, ready/, hosts/) are what heldelsewhere()
+ # trusts, and a false host loss deletes all of them while the owner still has the pool imported.  The ZFS hostid of every
+ # node is 0 (no /etc/hostid), so 'zpool import' itself does not see that the pool is in use on another system.  So the
+ # last importer named in the pool's own label is asked directly: when that host answers on the network, it is alive and
+ # holds the pool, and the pool is not imported here.  A powered-off or cut-off owner answers nothing (take over goes on).
+ if os.path.exists('/.dockerenv') or os.path.isdir('/sys/class/net/eth10'):
+  return ''          # container flavour: one kernel, the label names the host machine, not a node
+ if not impdir:
+  return ''
+ owner = labelowner(impdir)
+ if owner in ('', myhost):
+  return ''
+ ips = []
+ for key in ('ActivePartners/'+owner, 'ipaddr/'+owner, 'known/'+owner, 'ready/'+owner):
+  try:
+   v = str(get(leaderip, key)[0])
+  except Exception:
+   v = ''
+  if v and v not in ('_1', '-1') and 'not reachable' not in v:
+   ips.append(v.split('/')[0])
+ if tcpalive(*ips):
+  return 'the pool label names '+owner+' ('+' '.join(sorted(set(ips)))+') as importer and it is alive'
+ return ''
+
+
 def delkey(key):
  # delete exactly one key on the leader (etcddel's filters match pool names as substrings: pdhcp1 is in pdhcp12)
  subprocess.run(['etcdctl','--endpoints=http://'+leaderip+':2379','del',key],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -342,6 +405,12 @@ def zpooltoimport(*args):
    impdir = memberimportdir(pool, getall(leaderip)['disks'])
    if impdir:
     cmdline= '/usr/sbin/zpool import -d '+impdir+' '+poolid
+   why = ownerisalive(pool, impdir)
+   if why:
+    print('pool not imported here:', pool, why)   # poolnxt stays
+    with open('/root/importrefused.log','a') as f:
+     f.write(str(stamp())+' '+pool+' '+why+'\n')
+    continue
    # poolnxt/<pool> is the only trigger of this import: it is deleted only after the import worked (below).  It used to be deleted here,
    # before the import, so one failed first try (the disk session of the survivor was not up yet after a take over) orphaned the pool for ever.
    print(cmdline)

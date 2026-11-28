@@ -1,6 +1,13 @@
 #!/bin/sh
 cd /pace
 echo $@ `date` > /root/hostlost
+# QSD5.393 (test 615 QX-016): a node is never lost to itself (the leader once ran this for its own host: it deleted its own
+# disks, the pool's local leg, and its own ready/ key, and the member imported the pool it still had)
+if [ "`echo $@ | awk '{print $3}'`" = "`echo $@ | awk '{print $5}'`" ]
+then
+	echo refused: $@ is this node itself >> /root/hostlost
+	exit 0
+fi
 # container flavour: a dead node leaves its iSCSI target and its imported pools in the kernel all nodes share.
 # The leader removes them and exports the pools, so the normal take over (poolnxt -> zpooltoimport.py) can run.
 [ -f /TopStor/flavor.sh ] && . /TopStor/flavor.sh

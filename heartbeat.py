@@ -47,7 +47,13 @@ readyseen = None
 # the cluster address: a leader that answers on its node address is not lost. failsince: peer (or '__localetcd__') -> first
 # failure of the current run of failures.
 HOLDOFF = 7   # test 680: rounds on a dead peer take ~2.5 s now: lost on the ~4th failed round (~7.5 s), still more than the ~6 s bond blip of test 646
+# QSD5.393 (test 615 QX-016, split brain): under load (load ~15 on 2 vCPU, a 1.2 GB SMB write filling a home) a run of
+# failures lasted HOLDOFF seconds after one or two slow rounds.  A run now has to last HOLDOFF seconds AND MINROUNDS failed
+# rounds, and before a peer is declared lost a second, cheap signal is asked (tcpalive: a TCP connect to its etcd or ssh port;
+# a powered-off node answers neither, a busy one answers both from its kernel).
+MINROUNDS = 3
 failsince = dict()
+failrounds = dict()
 # test 683: an nmap started at boot (bond0 still coming up) hung in poll() for over an hour; check_output had no timeout,
 # so the heartbeat loop never ran a round and the follower never took over when the leader stopped.  Every nmap/ping
 # call has a timeout now (check_output kills the child when it expires).
@@ -69,16 +75,36 @@ def reachable(ip):
  except Exception:
   return False
 
+def tcpalive(*ips):
+ # QSD5.393: True when any of <ips> accepts a TCP connection on the etcd (2379) or ssh (22) port within 3 s.  No child
+ # process is started (a fork of nmap/ping is what gets slow on a loaded node); the peer's kernel answers the SYN even
+ # when its user space is starved, and a node that is off or cut from the network answers nothing.
+ import socket
+ for ip in ips:
+  if not ip or ip in ('_1', '-1', 'None'):
+   continue
+  for port in (2379, 22):
+   try:
+    with socket.create_connection((str(ip), port), timeout=3):
+     return True
+   except Exception:
+    pass
+ return False
+
 def heldoff(key, failed, what):
- # True while a run of failures of <key> is shorter than HOLDOFF (the caller does not act yet); an ok check ends the run
+ # True while a run of failures of <key> is shorter than HOLDOFF seconds or MINROUNDS rounds (the caller does not act
+ # yet); an ok check ends the run
  if not failed:
   failsince.pop(key, None)
+  failrounds.pop(key, None)
   return False
  first = failsince.setdefault(key, stamp())
- if stamp() - first < HOLDOFF:
-  print(what, 'failing for', int(stamp() - first), 's, lost only after', HOLDOFF, 's')
+ failrounds[key] = failrounds.get(key, 0) + 1
+ if stamp() - first < HOLDOFF or failrounds[key] < MINROUNDS:
+  print(what, 'failing for', int(stamp() - first), 's,', failrounds[key], 'rounds, lost only after', HOLDOFF, 's and', MINROUNDS, 'rounds')
   return True
  failsince.pop(key, None)
+ failrounds.pop(key, None)
  with open('/root/heartproblem','a') as f:
   f.write(chr(10)+what+' failed for '+str(int(stamp() - first))+' s in a row'+chr(10))
  return False
@@ -113,6 +139,15 @@ def leadernextlead(knowns):
 
 def hostlost(host, hostip):
                 global etcd, leader ,leaderip, myhost, myhostip, nextleader, nextleaderip
+                # QSD5.393 (test 615 QX-016): the leader once ran this for ITSELF (its own etcd did not answer for 61 s under
+                # load): hostlost.sh deleted its own disks (the pool's local leg), the pool, ready/ and hosts/ keys of its own
+                # host, so the member saw an owner-less pool and imported it while this node still had it (split brain).
+                # A node is never lost to itself.
+                if host == myhost:
+                        print('hostlost refused for this node itself', host)
+                        with open('/root/heartproblem','a') as f:
+                                f.write('\nhostlost refused for this node itself: '+str(host)+' '+str(hostip)+' '+str(stamp())+'\n')
+                        return
                 with open('/root/heartproblem','a') as f:
                         f.write('nmap:\n'+host+' '+hostip)
 
@@ -228,7 +263,17 @@ def heartbeat(*args):
         knownsn = len(knowns)
         if heldoff('__localetcd__', tries < 10, 'ready keys from the local etcd '+str(etcd)):
            continue
-        if tries < 10: 
+        if tries < 10 and myhost == leader:
+           # QSD5.393: the leader's own etcd is slow or down: that is no lost leader (it is this node); wait for it
+           print('the local etcd does not answer on this leader, nothing is declared lost')
+           continue
+        if tries < 10 and (tcpalive(leaderip) or reachable(leaderip)):
+           # QSD5.393: this follower's etcd does not answer, but the leader does: the leader is not lost
+           print('the local etcd does not answer, the leader', leader, leaderip, 'does: not lost')
+           with open('/root/heartproblem','a') as f:
+              f.write('\nlocal etcd '+str(etcd)+' unreadable, leader '+str(leader)+' '+str(leaderip)+' alive: not lost '+str(stamp())+'\n')
+           continue
+        if tries < 10:
            hostlost(leader, leaderip)
         elif myhost == leader:
            leadernextlead(knowns)
@@ -293,6 +338,13 @@ def heartbeat(*args):
                     print('leader',host,'does not answer on',leaderip,'but on its node address',known[1],': not lost')
                     result = (host,'ok on node address')
             if heldoff(host, 'ok' not in str(result), 'host '+host+' '+hostip):
+                continue
+            if 'ok' not in str(result) and tcpalive(hostip, str(known[1])):
+                # QSD5.393: nmap and ping failed for HOLDOFF s and MINROUNDS rounds, but the peer's kernel accepts a TCP
+                # connection: it is alive (busy), never lost
+                print('host', host, 'failed nmap/ping but answers TCP: not lost')
+                with open('/root/heartproblem','a') as f:
+                        f.write('\nhost '+host+' '+hostip+' failed nmap/ping but answers TCP: not lost '+str(stamp())+'\n')
                 continue
             if 'ok' not in str(result):
                 with open('/root/heartproblem','a') as f:
