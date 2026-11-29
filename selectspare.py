@@ -624,6 +624,11 @@ def spare2(*args):
  allinfo = getall(leaderip) 
  alldisks = {}
  excludeddisks = ''
+ # QX-035 step 3: a raid whose disk the admin is working on (offlinethis/<pool> set by TopStor/actionOnDisk.py for an
+ # offline, an online until the disk is back ONLINE, or a replace until it resilvered) is not healed here: right after
+ # `zpool online` the disk is UNAVAIL for ~10 s and this loop replaced it by a dm stub and then by a free spare. Read from
+ # the leader (the local copy may lag behind the sync).
+ heldnow, _offnow = adminoffline(allinfo, get(leaderip, 'offlinethis', '--prefix'))
  for pool in allinfo['pools']:
     if 'ree' in pool:
         continue
@@ -634,6 +639,9 @@ def spare2(*args):
     for raid in allinfo['pools'][pool]['raids']:
         print('raid:',pool)
         if allinfo['raids'][raid]['changeop'] in ['ONLINE']:
+            continue
+        if (pool, raid) in heldnow:
+            print('not healing raid:',raid,'the admin is working on one of its disks (offlinethis)')
             continue
         for disk in allinfo['raids'][raid]['disklist']:
             if disk['changeop'] not in ['free','ONLINE']:
