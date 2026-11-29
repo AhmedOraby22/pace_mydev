@@ -500,6 +500,24 @@ def solvetheasks(needtoreplace):
    
     return
 
+_foreigncache = {}      # (disk, pool) -> (time checked, name of the other live pool or '')
+FOREIGN_TTL = 300
+
+def foreigncached(disk, pool):
+ # diskguard.foreignpool (reads the disk label with zdb) at most once per FOREIGN_TTL per disk and pool
+ hit = _foreigncache.get((disk, pool))
+ if hit and stamp() - hit[0] < FOREIGN_TTL:
+  return hit[1]
+ try:
+  other = foreignpool(disk, pool, leaderip)
+ except Exception as e:
+  print('foreignpool check failed for', disk, e)
+  other = ''
+ _foreigncache[(disk, pool)] = (stamp(), other)
+ if other:
+  print('not a candidate for', pool, ':', disk, 'belongs to pool', other)
+ return other
+
 def adminoffline(allinfo, exception):
  # the raids (pool, raid) that hold a disk the admin took offline: pools/actionOnDisk action=offline sets
  # offlinethis/<pool>=<disk> (TopStor/actionOnDisk.py:32) and only a successful online deletes it (actionOnDisk.py:43);
@@ -571,6 +589,7 @@ def spare2(*args):
       print('raidname:',raidname)
       print('adiskname:',adiskname)
       other = foreignpool(adiskname, poolname, leaderip)
+      _foreigncache[(adiskname, poolname)] = (stamp(), other)
       if other:
          # test 674: the disk holds a label of another pool (exported or owned by a node that is down): never take it
          print('disk', adiskname, 'belongs to pool', other, ': not a spare for', poolname)
@@ -695,7 +714,10 @@ def spare2(*args):
         if any(d['name'] in manualdisks or d.get('actualdisk','') in manualdisks for d in raid['disklist']):
             print('not optimizing raid:',raid['name'],'its disks were chosen by the admin')
             continue
-        diskwindow = alldisks.copy()
+        # QX-040 step 5: a free disk that carries a label of another live pool (an old leg left on a node that was down) was
+        # picked by the optimizer every round, refused by diskguard.foreignpool at the replace (needtoreplace deleted) and
+        # picked again: the raid never got balanced although clean free disks were there. Leave such disks out of the window.
+        diskwindow = { name: d for name, d in alldisks.items() if not foreigncached(name, raid['pool']) }
         for disk in raid['disklist']:
             if 'dm-' not in disk['name'] and disk['changeop'] in ['ONLINE']:
                 diskwindow[disk['name']] = disk
