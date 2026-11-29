@@ -664,6 +664,7 @@ def spare2(*args):
         dels(leaderip, need[0],need[1])
  needtoreplace = str(get(leaderip, 'needtoreplace', '--prefix') )+str(get(leaderip,'offline','--prefix'))
  held, offdisks = adminoffline(allinfo, exception)
+ manualdisks = set(x[0].split('/',1)[1] for x in get(leaderip, 'manualdisks', '--prefix') if type(x) is tuple and '/' in x[0])
  for diskname in allinfo['disks']:
     disk = allinfo['disks'][diskname]
     if disk['changeop'] in ['free']:
@@ -689,6 +690,10 @@ def spare2(*args):
             continue
         if (raid['pool'], raid['name']) in held:
             print('not optimizing raid:',raid['name'],'it has a disk the admin took offline')
+            continue
+        # QX-038 step 2: a raid built from disks the admin chose (pools/newpool disks[] -> manualdisks/<disk>) keeps them
+        if any(d['name'] in manualdisks or d.get('actualdisk','') in manualdisks for d in raid['disklist']):
+            print('not optimizing raid:',raid['name'],'its disks were chosen by the admin')
             continue
         diskwindow = alldisks.copy()
         for disk in raid['disklist']:
