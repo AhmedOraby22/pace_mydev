@@ -528,6 +528,47 @@ def samerow(leaderip, myhostip, key):
  except Exception:
   return False
 
+USERS_DIFF_FILE = '/root/usersdiffsince'
+USERS_DIFF_GRACE = 60
+
+def _userkeys(ip):
+ rows = get(ip, 'usersinfo', '--prefix')
+ return set(str(x[0]) for x in rows if isinstance(x, (tuple, list)) and len(x) > 1 and str(x[0]).startswith('usersinfo/'))
+
+def catchupusers(leaderip, myhostip):
+ # QSD5.406 (test 648 QX-049 step 4): a user added while this node was down never reached it. Its sync request is cleared
+ # once the nodes that are up have done it, and nothing makes a returning node copy all users again (isinsync said yes).
+ # When this node's usersinfo/ keys differ from the leader's for more than USERS_DIFF_GRACE s (a user being added right
+ # now differs only for seconds and has its own request), the full copy usersyncall + groupsyncall runs once.
+ try:
+  differ = _userkeys(leaderip) != _userkeys(myhostip)
+ except Exception as e:
+  print('user catch-up check failed', e)
+  return
+ if not differ:
+  try:
+   os.remove(USERS_DIFF_FILE)
+  except OSError:
+   pass
+  return
+ now = timestamp()
+ try:
+  with open(USERS_DIFF_FILE) as f:
+   since = float(f.read().strip() or now)
+ except (OSError, ValueError):
+  since = now
+  with open(USERS_DIFF_FILE, 'w') as f:
+   f.write(str(now))
+ if now - since < USERS_DIFF_GRACE:
+  return
+ print('users differ from the leader for', int(now - since), 's: full user sync')
+ usersyncall('pullavail')
+ groupsyncall('pullavail')
+ try:
+  os.remove(USERS_DIFF_FILE)
+ except OSError:
+  pass
+
 def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
  global syncs, syncanitem, forReceivers, etcdonly,  allsyncs
  global glogrows
@@ -550,7 +591,9 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
         clusterhost = leaderip
  else:
     etcdip = myhostip
- allsyncs = get(leaderip,'sync','request') 
+ if leader != myhost and 'pullsync' not in pullsync:
+    catchupusers(leaderip, myhostip)
+ allsyncs = get(leaderip,'sync','request')
  # only real request keys (.../request or .../request/<host>): an entry whose key lost its '/request' (a value with a newline
  # shifted the key/value pairs, test 674 step 7) was marked done as '<key>/<host>' = '/request', which matched again: the
  # marks grew without end (thousands of sync/Partnr keys)
