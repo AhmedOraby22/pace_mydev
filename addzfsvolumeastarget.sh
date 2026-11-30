@@ -80,6 +80,14 @@ targetcli iscsi/iqn${iqn}/${tpg} set attribute generate_node_acls=0
 # authentication=1 while an ACL of the TPG has CHAP. It was 'set auth' on the TPG (used by generated ACLs only, which are
 # off) with authentication=0: CHAP was never asked, and the secret was on the targetcli command line (~/.targetcli/log.txt).
 /pace/iscsichap.sh iqn${iqn} "$chapuser" "$chappas" $target
-targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals create $ipaddr $portalport 
+targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals create $ipaddr $portalport
+# QSD5.409 (test 650 QX-051 step 6): firewalld opens only 3260 and 3266 (docker_setup.sh), so a LUN created on or moved to
+# another portal port listened on the owner but every remote initiator got "No route to host". The portal's port is opened
+# here, on the node that serves the LUN (also after a take-over, which runs this script on the new owner).
+if [ -n "$portalport" ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1
+then
+  firewall-cmd --query-port=${portalport}/tcp >/dev/null 2>&1 || firewall-cmd --add-port=${portalport}/tcp >/dev/null 2>&1
+  firewall-cmd --permanent --query-port=${portalport}/tcp >/dev/null 2>&1 || firewall-cmd --permanent --add-port=${portalport}/tcp >/dev/null 2>&1
+fi
 targetcli saveconfig
  #targetcli saveconfig /pacedata/targetconfig
