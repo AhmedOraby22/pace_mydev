@@ -856,13 +856,26 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
   dones = get(leaderip,'sync','/request/dhcp')
   otherdones = [ x for x in dones if '/request/dhcp' in str(x) ] 
   localdones = get(myhostip, 'sync', '--prefix')
+  # QC-FIX F-004 (test 664 QX-065 step 2): `str(done) not in str(localdones)` and `done[1] not in str(otherdones)` rebuilt
+  # and searched the text of ~33k-entry lists on every iteration (quadratic): the follower's pass ran for hours, no new
+  # request (a new schedule's Snapperiod) reached it and isinsync (written at the end of a pass) went stale. Sets, once.
+  localset = set((str(x[0]), str(x[1])) for x in localdones if isinstance(x, (tuple, list)) and len(x) > 1)
+  otherset = set()
+  for x in otherdones:
+   if isinstance(x, (tuple, list)) and len(x) > 1:
+    otherset.add(str(x[0]))
+    otherset.add(str(x[1]))
   for done in otherdones:
-   if str(done) not in str(localdones):
+   if not (isinstance(done, (tuple, list)) and len(done) > 1):
+    continue
+   if (str(done[0]), str(done[1])) not in localset:
     put(myhostip, done[0],done[1])
     put(myhostip, '/'.join(done[0].split('/')[:-1]), done[1])
   deleted = set()
   for done in localdones:
-   if done[1] not in str(otherdones) and done[1] not in deleted :
+   if not (isinstance(done, (tuple, list)) and len(done) > 1):
+    continue
+   if str(done[1]) not in otherset and done[1] not in deleted :
     dels(myhostip, 'sync', done[1])
     deleted.add(done[1])
   print('hihihihi-----------------------------------------')
