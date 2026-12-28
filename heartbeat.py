@@ -272,7 +272,10 @@ def heartbeat(*args):
            try:
               nowleader = subprocess.run(['docker','exec','etcdclient','/TopStor/etcdgetlocal.py','leader'],
                                          stdout=subprocess.PIPE).stdout.decode('utf-8').replace('\n','').replace(' ','')
-              if nowleader == myhost and 'dhcp' in str(get(etcd, 'ActivePartners', '--prefix')) and myhostip:
+              # both names must be known: on a node still starting both are '' and '' == '' wrote a key 'ready/'
+              # without a host (seen at node1's return), which nextlead then picked as '/<ip>'
+              if myhost.startswith('dhcp') and nowleader == myhost and leader == myhost and myhostip \
+                 and 'dhcp' in str(get(etcd, 'ActivePartners', '--prefix')):
                  put(etcd, 'ready/'+myhost, myhostip)
                  with open('/root/heartproblem','a') as f:
                     f.write('\nleader '+myhost+' had no ready/ keys: ready/'+myhost+' written again '+str(stamp())+'\n')
