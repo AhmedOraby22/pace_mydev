@@ -266,6 +266,18 @@ def heartbeat(*args):
         if tries < 10 and myhost == leader:
            # QSD5.393: the leader's own etcd is slow or down: that is no lost leader (it is this node); wait for it
            print('the local etcd does not answer on this leader, nothing is declared lost')
+           # QC-FIX F-005 (test 664 QX-065 step 2): after a take-over the new leader's etcd can answer but hold no ready/
+           # key at all (its copy never had them); zpooltoimport then finds "ready list not readable" and never imports
+           # the pool. When this node is still the leader and its etcd answers, its own ready/<host> is written again.
+           try:
+              nowleader = subprocess.run(['docker','exec','etcdclient','/TopStor/etcdgetlocal.py','leader'],
+                                         stdout=subprocess.PIPE).stdout.decode('utf-8').replace('\n','').replace(' ','')
+              if nowleader == myhost and 'dhcp' in str(get(etcd, 'ActivePartners', '--prefix')) and myhostip:
+                 put(etcd, 'ready/'+myhost, myhostip)
+                 with open('/root/heartproblem','a') as f:
+                    f.write('\nleader '+myhost+' had no ready/ keys: ready/'+myhost+' written again '+str(stamp())+'\n')
+           except Exception as e:
+              print('ready key re-assert failed', e)
            continue
         if tries < 10 and (tcpalive(leaderip) or reachable(leaderip)):
            # QSD5.393: this follower's etcd does not answer, but the leader does: the leader is not lost
