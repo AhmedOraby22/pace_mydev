@@ -301,6 +301,10 @@ def heartbeat(*args):
             for partner in partners:
                 phost = partner[0].split('/')[1]
                 pip = partner[1]
+                if phost == '':
+                    # QC-FIX F-008: a key 'ActivePartners/' without a host (written by a setup run that had no host
+                    # name) is no partner; hostfound('') wrote the key 'ready/' again on every loop
+                    continue
                 if phost == myhost or phost in known_hosts:
                     continue
                 cmdline='nmap --max-rtt-timeout 500ms -n -p '+port+' '+pip
