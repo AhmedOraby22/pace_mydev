@@ -530,6 +530,7 @@ def samerow(leaderip, myhostip, key):
 
 USERS_DIFF_FILE = '/root/usersdiffsince'
 USERS_DIFF_GRACE = 60
+USERS_RESYNC_EVERY = 3600
 
 def _userkeys(ip):
  rows = get(ip, 'usersinfo', '--prefix')
@@ -540,34 +541,51 @@ def catchupusers(leaderip, myhostip):
  # once the nodes that are up have done it, and nothing makes a returning node copy all users again (isinsync said yes).
  # When this node's usersinfo/ keys differ from the leader's for more than USERS_DIFF_GRACE s (a user being added right
  # now differs only for seconds and has its own request), the full copy usersyncall + groupsyncall runs once.
+ # QC-FIX F-001 (2026-12-28): a difference no copy can fix (a half-created user on the leader without usershash) made this
+ # rerun the 30+ min full sync on EVERY pass, so the pass never reached its pending requests (9508 left, isinsync no for
+ # good). The full sync now runs once per distinct difference (signature of the differing keys, taken after the sync),
+ # again only when the difference changes or after USERS_RESYNC_EVERY s.
+ import json as _json, hashlib as _hashlib
  try:
-  differ = _userkeys(leaderip) != _userkeys(myhostip)
+  diff = sorted(_userkeys(leaderip) ^ _userkeys(myhostip))
  except Exception as e:
   print('user catch-up check failed', e)
   return
- if not differ:
+ if not diff:
   try:
    os.remove(USERS_DIFF_FILE)
   except OSError:
    pass
   return
+ sig = _hashlib.sha1('\n'.join(diff).encode()).hexdigest()
  now = timestamp()
  try:
   with open(USERS_DIFF_FILE) as f:
-   since = float(f.read().strip() or now)
+   st = _json.loads(f.read() or '{}')
+   if not isinstance(st, dict):
+    st = {}
  except (OSError, ValueError):
-  since = now
-  with open(USERS_DIFF_FILE, 'w') as f:
-   f.write(str(now))
- if now - since < USERS_DIFF_GRACE:
+  st = {}
+ if st.get('sig_done') == sig and now - float(st.get('done_at', 0)) < USERS_RESYNC_EVERY:
   return
- print('users differ from the leader for', int(now - since), 's: full user sync')
+ if 'since' not in st or st.get('since_sig') != sig:
+  st.update({'since': now, 'since_sig': sig})
+  with open(USERS_DIFF_FILE, 'w') as f:
+   f.write(_json.dumps(st))
+ if now - float(st['since']) < USERS_DIFF_GRACE:
+  return
+ print('users differ from the leader for', int(now - float(st['since'])), 's (', len(diff), 'keys ): full user sync')
  usersyncall('pullavail')
  groupsyncall('pullavail')
  try:
-  os.remove(USERS_DIFF_FILE)
- except OSError:
-  pass
+  after = sorted(_userkeys(leaderip) ^ _userkeys(myhostip))
+ except Exception:
+  after = diff
+ st = {'sig_done': _hashlib.sha1('\n'.join(after).encode()).hexdigest(), 'done_at': timestamp(), 'left': len(after)}
+ if after:
+  print('still differing after the full sync (not repeated until it changes):', after[:10])
+ with open(USERS_DIFF_FILE, 'w') as f:
+  f.write(_json.dumps(st))
 
 def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
  global syncs, syncanitem, forReceivers, etcdonly,  allsyncs
