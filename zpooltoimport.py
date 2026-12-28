@@ -226,6 +226,11 @@ def cleanstale(notactivepools):
   name = key.split('/', 1)[1]
   if name in known or 'pree' in name or 'pdhcp' not in name or os.path.exists('/proc/spl/kstat/zfs/'+name):
    continue
+  # QC-FIX F-009 (test 664 QX-065): a pooldeleting/ key is the guard that keeps a deleted (or deliberately exported stale)
+  # pool from being assigned and imported again; poolguard keeps it DELETEDSECS (30 days). This cleanup removed it after
+  # 300 s, and the next leader could import that pool again. Only an EXPIRED pooldeleting/ key is removed here.
+  if key.startswith('pooldeleting/') and name in deletingpools(leaderip):
+   continue
   first = seen.get(key, now)
   if now < first:
    first = now       # the clock went back: count again
