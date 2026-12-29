@@ -538,7 +538,9 @@ def _userkeys(ip):
  keys = set()
  for prefix in ('usersinfo', 'usershash'):
   rows = get(ip, prefix, '--prefix')
-  keys |= set(str(x[0]) for x in rows if isinstance(x, (tuple, list)) and len(x) > 1 and str(x[0]).startswith(prefix+'/'))
+  # QC-FIX F-014c: the value counts too (as a sha1, so no hash lands in the signature file): a follower row whose
+  # privileges were reset by its own copy (same key, other value) never healed
+  keys |= set(str(x[0])+' '+__import__('hashlib').sha1(str(x[1]).encode()).hexdigest()[:12] for x in rows if isinstance(x, (tuple, list)) and len(x) > 1 and str(x[0]).startswith(prefix+'/'))
  return keys
 
 def catchupusers(leaderip, myhostip):

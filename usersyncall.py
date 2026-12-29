@@ -93,6 +93,11 @@ def thread_add(user,syncip, tosync='pullavail'):
  if 'pullsync' not in tosync and syncip != leaderip and str(get(syncip, 'usershash/'+username)[0]).strip() in ('', '_1', '-1', 'None'):
   synclog(username, 'UnixAddUser exit 0 but no usershash on this node')
   return False
+ # QC-FIX F-014c (test 678 step 2 re-run): UnixAddUser stores usersinfo/<user> with 29 x 'no' as privileges, so a copy
+ # reset the user's privileges on this node (leader q026u1 .../Box_Users-true/Logs-true/SnapShots-true, follower all no):
+ # the follower keeps the leader's row as it is
+ if 'pullsync' not in tosync and syncip != leaderip:
+  put(syncip, str(user[0]), str(user[1]))
  return True
 
 def synclog(username, why):
