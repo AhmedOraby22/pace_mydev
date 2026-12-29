@@ -44,6 +44,18 @@ def thread_add(user,syncip, tosync='pullavail'):
  except Exception as e:
   synclog(username, 'cannot read it from the leader: '+str(e))
   return False
+ if str(userhash).strip() in ('', '_1', '-1', 'None') and 'pullsync' not in tosync and syncip != leaderip:
+  # QC-FIX F-014 (test 678 step 2): the leader has the user (usersinfo/) but lost its hash, while this follower kept a
+  # valid copy. The copy was refused on every pass and the hash prefixes stayed different for good: the follower's
+  # hash is put back on the leader (a usersinfo/ read just now proved the user is still there).
+  try:
+   localhash = get(syncip, 'usershash/'+username)[0]
+   if str(localhash).strip() not in ('', '_1', '-1', 'None') and str(get(leaderip, 'usersinfo/'+username)[0]).strip() not in ('', '_1', '-1', 'None'):
+    put(leaderip, 'usershash/'+username, str(localhash))
+    synclog(username, 'leader had no usershash: restored it from this node')
+    userhash = localhash
+  except Exception as e:
+   synclog(username, 'cannot restore the usershash on the leader: '+str(e))
  if str(userhash).strip() in ('', '_1', '-1', 'None'):
   synclog(username, 'no usershash on the leader (read failed or not written yet)')
   return False

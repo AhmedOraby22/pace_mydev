@@ -533,8 +533,13 @@ USERS_DIFF_GRACE = 60
 USERS_RESYNC_EVERY = 3600
 
 def _userkeys(ip):
- rows = get(ip, 'usersinfo', '--prefix')
- return set(str(x[0]) for x in rows if isinstance(x, (tuple, list)) and len(x) > 1 and str(x[0]).startswith('usersinfo/'))
+ # QC-FIX F-014 (test 678 step 2): usershash/ keys count too. A user whose hash was missing on one side (usersinfo/
+ # identical) never started the catch-up copy, and the hash prefixes stayed different while isinsync said yes.
+ keys = set()
+ for prefix in ('usersinfo', 'usershash'):
+  rows = get(ip, prefix, '--prefix')
+  keys |= set(str(x[0]) for x in rows if isinstance(x, (tuple, list)) and len(x) > 1 and str(x[0]).startswith(prefix+'/'))
+ return keys
 
 def catchupusers(leaderip, myhostip):
  # QSD5.406 (test 648 QX-049 step 4): a user added while this node was down never reached it. Its sync request is cleared
