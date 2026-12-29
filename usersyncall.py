@@ -71,6 +71,16 @@ def thread_add(user,syncip, tosync='pullavail'):
  HomeSubnet = usersplit[-2]
  active = usersplit[-1]
  permissions = ",".join(usersplit[4:-3])
+ # QC-FIX F-014b (test 678 step 2): a privilege change (Priv.py) keeps only id:gd:/pool/name/size and appends the
+ # privileges (Box_Users-true/Logs-true/...), so the row has no address/subnet/active tail. The last three privileges were
+ # taken as the address, subnet and active, permissions came out empty, the empty argument shifted UnixAddUser's blank-
+ # separated fields (no requester) and the copy did nothing with exit 0: the user and its usershash never reached this node.
+ tail = usersplit[4:]
+ if tail and all('-' in t and t.rsplit('-', 1)[1] in ('true', 'false') for t in tail):
+  HomeAddr, HomeSubnet, active = 'no', 'no', 'no'
+  permissions = ",".join(tail)
+ if not permissions:
+  permissions = 'no'
  cmdline=['/TopStor/UnixAddUser',leaderip,username, homePool, 'groups'+usergroups+everyone,userhash, size, HomeAddr, HomeSubnet, tosync, userid,usergd,active, permissions,'system']
  print('***************************')
  print(cmdline)
@@ -78,6 +88,10 @@ def thread_add(user,syncip, tosync='pullavail'):
  result=subprocess.run(cmdline,stdout=subprocess.PIPE)
  if result.returncode != 0:
   synclog(username, 'UnixAddUser exit '+str(result.returncode))
+  return False
+ # QC-FIX F-014b: exit 0 is not proof (a refused requester leaves UnixAddUser with 0): the copy counts when the hash is here
+ if 'pullsync' not in tosync and syncip != leaderip and str(get(syncip, 'usershash/'+username)[0]).strip() in ('', '_1', '-1', 'None'):
+  synclog(username, 'UnixAddUser exit 0 but no usershash on this node')
   return False
  return True
 
