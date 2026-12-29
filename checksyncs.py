@@ -336,6 +336,7 @@ def replisyncrequest(replirev, leader,leaderip,myhost, myhostip):
    stamp = syncinfo[1]
    sync = syncleft.split('/')[1]
    opers= syncleft.split('/')[2].split('_')
+   opers = _syncname(sync, stamp, opers)
    print('#########################################################################')
    print('the sync',sync)
    # 'passwd' is handled below by pulladminhash + UnixChangePass; synckeysnoport (etcdsyncnoport.py) is unfinished (undefined 'noport',
@@ -532,11 +533,23 @@ USERS_DIFF_FILE = '/root/usersdiffsince'
 USERS_DIFF_GRACE = 60
 USERS_RESYNC_EVERY = 3600
 
+def _syncname(sync, value, opers):
+ # QC-FIX F-014d (test 678 step 3): the request key joins the script arguments with '_', so a user or group name with
+ # '_' (q109_x) came out as opers[2] = 'q109': the delete removed nothing on the follower and was marked done. The value
+ # is '<sync>_<name>_<stamp>': the name is taken from it.
+ v = str(value)
+ if sync in ('user', 'group') and len(opers) > 2 and v.startswith(sync+'_') and v.count('_') >= 2:
+  name, last = v[len(sync)+1:].rsplit('_', 1)
+  if last.isdigit() and name:
+   opers = list(opers)
+   opers[2] = name
+ return opers
+
 def _userkeys(ip):
  # QC-FIX F-014 (test 678 step 2): usershash/ keys count too. A user whose hash was missing on one side (usersinfo/
  # identical) never started the catch-up copy, and the hash prefixes stayed different while isinsync said yes.
  keys = set()
- for prefix in ('usersinfo', 'usershash'):
+ for prefix in ('usersinfo', 'usershash', 'usersigroup'):
   rows = get(ip, prefix, '--prefix')
   # QC-FIX F-014c: the value counts too (as a sha1, so no hash lands in the signature file): a follower row whose
   # privileges were reset by its own copy (same key, other value) never healed
@@ -671,6 +684,7 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     syncleft = syncleft.replace(pullsync,'')
    sync = syncleft.split('/')[1]
    opers= syncleft.split('/')[2].split('_')
+   opers = _syncname(sync, stamp, opers)
    print('#########################################################################')
    print('the sync',sync)
    if sync in wholeetcd :
