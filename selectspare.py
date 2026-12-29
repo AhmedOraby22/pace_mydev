@@ -711,7 +711,14 @@ def spare2(*args):
             print('not optimizing raid:',raid['name'],'it has a disk the admin took offline')
             continue
         # QX-038 step 2: a raid built from disks the admin chose (pools/newpool disks[] -> manualdisks/<disk>) keeps them
-        if any(d['name'] in manualdisks or d.get('actualdisk','') in manualdisks for d in raid['disklist']):
+        # QC-FIX F-016 (test 681 step 2): only a COMPLETE raid of admin-chosen disks is left as it is. A raid with a missing
+        # member (dm-*, its node is down) or a borrowed non-admin disk was skipped too: the missing mirror leg was never
+        # replaced (the dm stub is swapped for a free disk only in this loop) and a borrowed disk never went back.
+        def _manual(d):
+            return d['name'] in manualdisks or d.get('actualdisk','') in manualdisks
+        if all(_manual(d) for d in raid['disklist'] if 'dm-' not in str(d['name'])) \
+           and not any('dm-' in str(d['name']) for d in raid['disklist']) \
+           and any(_manual(d) for d in raid['disklist']):
             print('not optimizing raid:',raid['name'],'its disks were chosen by the admin')
             continue
         # QX-040 step 5: a free disk that carries a label of another live pool (an old leg left on a node that was down) was
