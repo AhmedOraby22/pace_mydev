@@ -79,26 +79,70 @@ def tcpalive(*ips):
  # QSD5.393: True when any of <ips> accepts a TCP connection on the etcd (2379) or ssh (22) port within 3 s.  No child
  # process is started (a fork of nmap/ping is what gets slow on a loaded node); the peer's kernel answers the SYN even
  # when its user space is starved, and a node that is off or cut from the network answers nothing.
- import socket
- for ip in ips:
-  if not ip or ip in ('_1', '-1', 'None'):
-   continue
-  for port in (2379, 22):
-   try:
-    with socket.create_connection((str(ip), port), timeout=3):
-     return True
-   except Exception:
-    pass
- return False
+ # QC-FIX F-015 (test 680 step 2): the connects run in parallel with a 1 s timeout (one after another, 3 s each, a dead
+ # leader with two addresses cost ~7 s before the take-over began); a busy kernel answers a SYN on the LAN in ms
+ import socket, threading
+ found = []
+ def one(ip, port):
+  try:
+   with socket.create_connection((str(ip), port), timeout=1):
+    found.append(1)
+  except Exception:
+   pass
+ threads = [ threading.Thread(target=one, args=(ip, port), daemon=True) for ip in ips
+             if ip and ip not in ('_1', '-1', 'None') for port in (2379, 22) ]
+ for t in threads:
+  t.start()
+ for t in threads:
+  t.join(2)
+ return len(found) > 0
 
-def heldoff(key, failed, what):
+def probepeer(hostip, port, nodeip=''):
+ # QC-FIX F-015 (test 680 step 2): one round on a peer: nmap on its address, one ping, and (for the leader) its node
+ # address, all at the same time. One after another (nmap, ping, then nmap + ping of the node address) a round on a dead
+ # leader took 5-6 s, and the 3 rounds of MINROUNDS ~12 s more. Returns (state, nmap output): ok, ok on node address, lost.
+ import threading
+ out = {'res': ''}
+ def nm():
+  try:
+   out['res'] = subprocess.check_output(['nmap','--max-rtt-timeout','500ms','--host-timeout','1500ms','-n','-p',port,hostip],
+                                        stderr=subprocess.STDOUT,timeout=NMAPSECS).decode('utf-8')
+  except Exception:
+   pass
+ def pg():
+  try:
+   subprocess.check_output(['ping','-c','1','-w','1',hostip],stderr=subprocess.STDOUT,timeout=5)
+   out['ping'] = True
+  except Exception:
+   pass
+ def nd():
+  try:
+   subprocess.check_output(['ping','-c','1','-w','1',nodeip],stderr=subprocess.STDOUT,timeout=5)
+   out['node'] = True
+  except Exception:
+   if tcpalive(nodeip):
+    out['node'] = True
+ jobs = [nm, pg] + ([nd] if nodeip else [])
+ threads = [ threading.Thread(target=j, daemon=True) for j in jobs ]
+ for t in threads:
+  t.start()
+ for t in threads:
+  t.join(NMAPSECS + 1)
+ if 'Host is up' in out['res'] or 'open' in out['res'] or out.get('ping'):
+  return 'ok', out['res']
+ if out.get('node'):
+  return 'ok on node address', out['res']
+ return 'lost', out['res']
+
+def heldoff(key, failed, what, since=None):
  # True while a run of failures of <key> is shorter than HOLDOFF seconds or MINROUNDS rounds (the caller does not act
  # yet); an ok check ends the run
  if not failed:
   failsince.pop(key, None)
   failrounds.pop(key, None)
   return False
- first = failsince.setdefault(key, stamp())
+ # QC-FIX F-015: the run starts when the first failed round started (it was stamped at its end, ~a round late)
+ first = failsince.setdefault(key, since if since else stamp())
  failrounds[key] = failrounds.get(key, 0) + 1
  if stamp() - first < HOLDOFF or failrounds[key] < MINROUNDS:
   print(what, 'failing for', int(stamp() - first), 's,', failrounds[key], 'rounds, lost only after', HOLDOFF, 's and', MINROUNDS, 'rounds')
@@ -322,41 +366,15 @@ def heartbeat(*args):
             else:
                 hostip = known[1]
             print('nmapping')
-            result = 'failed'
-            tries = 0
-            while tries < 2:
-                tries +=1
-                res = ''
-                try:
-                    cmdline='nmap --max-rtt-timeout 500ms --host-timeout 1500ms -n -p '+port+' '+hostip   # test 680: a dead peer answers nothing; nmap's own waits made a round ~5 s
-                    res=subprocess.check_output(cmdline.split(),stderr=subprocess.STDOUT,timeout=NMAPSECS).decode('utf-8')
-                except:
-                    result=(host,'doubt')
-                if 'Host is up' in res or 'open' in res:
-                    result = (host,'ok')
-                else:
-                    result = (host,'doubt')
-                if 'doubt' in str(result):
-                    print('ddddddddddddddddddddddddd')
-                    cmdline='ping -w 1 '+hostip 
-                    print(cmdline)
-                    try:
-                        subprocess.check_output(cmdline.split(),timeout=5)
-                    except Exception:
-                        result=(host,'lost')
-                if 'ok' in str(result):
-                    break
-                # test 680: no port and no ping answer: this round is over (the second try and its 1 s sleep made a round on a
-                # dead peer ~5 s; HOLDOFF counts from the first failed round, so detection took ~15 s)
-                if 'lost' in str(result):
-                    break
-                sleep(1)
+            # QC-FIX F-015 (test 680 step 2): nmap, ping and the leader's node address in parallel (see probepeer)
+            roundstart = stamp()
+            nodeip = str(known[1]) if host == leader and str(known[1]) not in ('', leaderip) else ''
+            state, res = probepeer(hostip, port, nodeip)
+            result = (host, state)
             print(result)
-            if 'ok' not in str(result) and host == leader and str(known[1]) not in ('', leaderip):
-                if reachable(str(known[1])):
-                    print('leader',host,'does not answer on',leaderip,'but on its node address',known[1],': not lost')
-                    result = (host,'ok on node address')
-            if heldoff(host, 'ok' not in str(result), 'host '+host+' '+hostip):
+            if state == 'ok on node address':
+                print('leader',host,'does not answer on',leaderip,'but on its node address',known[1],': not lost')
+            if heldoff(host, 'ok' not in str(result), 'host '+host+' '+hostip, roundstart):
                 continue
             if 'ok' not in str(result) and tcpalive(hostip, str(known[1])):
                 # QSD5.393: nmap and ping failed for HOLDOFF s and MINROUNDS rounds, but the peer's kernel accepts a TCP
