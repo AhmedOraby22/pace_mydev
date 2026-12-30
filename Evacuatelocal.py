@@ -28,7 +28,11 @@ def setall(hostn,*arg):
     result=subprocess.run(cmdline,stdout=subprocess.PIPE)
     cmdline=['/pace/hostlost.sh',leader, leaderip, myhost, myip, hostn]
     result=subprocess.run(cmdline,stdout=subprocess.PIPE)
-    deli(myip,"",hostn)
+    # QC-FIX F-017 (test 687 QX-088 step 2): the leader's etcd answers only on the cluster address, not on
+    # clusternodeip, so deli(myip,...) on the leader deleted nothing and alias/, cversion/, configured/... of the
+    # evacuated host stayed. Use leaderip on the leader, as hostlost.sh does.
+    etcdip = leaderip if (leader and leader == myhost and leaderip) else myip
+    deli(etcdip,"",hostn)
 
 if __name__=='__main__':
  setall(*sys.argv[1:])
