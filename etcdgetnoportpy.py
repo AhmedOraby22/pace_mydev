@@ -10,6 +10,8 @@ os.environ['ETCDCTL_API']= '3'
 def etcdctl(ipaddr, pport, key,prefix):
  cmdline=['etcdctl','--user=root:YN-Password_123','--endpoints=http://127.0.0.1:'+pport,'get',key,prefix]
  cmdline=['etcdctl','--endpoints=http://'+ipaddr+':'+pport,'get',key,prefix]
+ if prefix == '--prefix':
+  cmdline += ['-w', 'json']
  #print(' '.join(cmdline))
  try:
     result=subprocess.run(cmdline,stdout=subprocess.PIPE, timeout=2)
@@ -17,13 +19,25 @@ def etcdctl(ipaddr, pport, key,prefix):
  except:
     print(ipaddr+' not reachable')
     return '_1' 
+def _jsonpairs(result):
+ # QX-099 (test 698 step 1): etcdctl's text output is "key\nvalue\n" per entry, so a key or value holding a newline
+ # (hosts/config ntp=q098%0Ax made 'sync/ntp/HostManualconfigNTP__q098<newline>x:yes:admin/request', test 697) shifted
+ # every later pair: a follower's syncrequest saw none of the leader's requests filed after it and stopped applying any
+ # (NFS q099exp never started on the pool owner).  -w json carries every key and value base64-encoded, whatever it holds.
+ import json, base64
+ try:
+  kvs = json.loads(result.stdout.decode()).get('kvs', [])
+ except Exception:
+  return []
+ dec = lambda b: base64.b64decode(b).decode('utf-8', 'replace')
+ return [(dec(kv.get('key', '')), dec(kv.get('value', ''))) for kv in kvs]
+
 def etcdget(ipaddr, pport,  key, prefix=''):
  result = etcdctl(ipaddr, pport, key,prefix)
  z=[]
  try:
   if(prefix =='--prefix'):
-   mylist=str(result.stdout.decode()).replace('\n\n','\n').split('\n')
-   zipped=zip(mylist[0::2],mylist[1::2])
+   zipped=_jsonpairs(result)
    for x in zipped:
     z.append(x) 
   elif(prefix == ''):
@@ -33,8 +47,7 @@ def etcdget(ipaddr, pport,  key, prefix=''):
     z.append((str(result.stdout).split(key)[1][2:][:-3]))
   else:
    result = etcdctl(ipaddr, pport,key,'--prefix')
-   mylist=str(result.stdout.decode()).replace('\n\n','\n').split('\n')
-   zipped=zip(mylist[0::2],mylist[1::2])
+   zipped=_jsonpairs(result)
    for x in zipped:
     if prefix in str(x):
      z.append(x)

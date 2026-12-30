@@ -670,6 +670,13 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
   flag = 1
   if  len(syncinfo[0]) == 1:
     continue
+  # test 698 step 1: a request whose key holds a control character (a newline from hosts/config ntp before F-024) is
+  # never run here: it is marked done so that it neither stays pending nor reaches a script's command line
+  if __import__('re').search(r'[\x00-\x1f\x7f]', str(syncinfo[0])):
+   print('request with a control character skipped', repr(syncinfo[0]))
+   if myhost != leader:
+    put(leaderip, syncinfo[0]+'/'+myhost, syncinfo[1])
+   continue
   if '/initial/' in str(syncinfo):
    if myhost != leader or 'pullsync' in pullsync:
     print(leader,leaderip,myhost,myhostip, syncinfo)
