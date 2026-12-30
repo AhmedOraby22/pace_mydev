@@ -674,7 +674,8 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
   # never run here: it is marked done so that it neither stays pending nor reaches a script's command line
   if __import__('re').search(r'[\x00-\x1f\x7f]', str(syncinfo[0])):
    print('request with a control character skipped', repr(syncinfo[0]))
-   if myhost != leader:
+   # every host marks it, the leader too: insync() wants the mark of each host (test 698, F-025b)
+   if 'pullsync' not in pullsync:
     put(leaderip, syncinfo[0]+'/'+myhost, syncinfo[1])
    continue
   if '/initial/' in str(syncinfo):
