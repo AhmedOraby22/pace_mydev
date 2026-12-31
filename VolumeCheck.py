@@ -241,6 +241,11 @@ def iscsi(etcds, replis):
    put(leaderip, left,res)
    dosync('sync/volumes/_'+myhost+'/request','volumes_'+str(stamp()))
    #broadcasttolocal(left,res)
+  # QC-FIX F-039 (test 2938 QX-229 step 4): a LUN being deleted (VolumeDeleteISCSI: backstore gone, files not yet) was
+  # re-applied from its files: a backstore on '/dev/', a LUN and the initiator ACL came back after the delete
+  if os.path.exists('/TopStordata/iscsideleting.'+reslist[1]) or not os.path.exists('/dev/zvol/'+reslist[0]+'/'+reslist[1]):
+   print('iscsi', reslist[1], 'is being deleted or has no zvol: not re-applied')
+   continue
   if reslist[1] not in targets:
    print(reslist)
    cmdline='/TopStor/iscsi.py '+leader+' '+leaderip+' '+myhost+' '+myhostip+' '+etcdip+' '+reslist[0]+' '+reslist[1]+' '+reslist[2]+' '+reslist[3]+' ISCSI '+reslist[4]+' '+reslist[5]+' '+reslist[6]+' '+reslist[7]
