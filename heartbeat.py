@@ -285,6 +285,10 @@ def heartbeat(*args):
     myhostip=subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8').replace('\n','').replace(' ','')
     nochange = 1
     knownsn =  0
+    # QC-FIX F-033 (test 707 QX-108 step 3): a node that came back sent no event at all (Partsu01 "completed joining"
+    # existed only in msgsglobal.txt). The leader remembers the ready/ hosts of its last good read; a host that is
+    # ready again (after hostlost deleted its key, or a first join) gets one info event. None at the first read.
+    seenready = None
     port = myport = '2379'
     if myhost == leader:
         etcd = leaderip
@@ -336,6 +340,20 @@ def heartbeat(*args):
            hostlost(leader, leaderip)
         elif myhost == leader:
            leadernextlead(knowns)
+        if tries >= 10:
+           try:
+              nowready = {str(k[0]).split('/',1)[1]: str(k[1]) for k in knowns
+                          if isinstance(k, (tuple, list)) and len(k) > 1 and str(k[0]).startswith('ready/dhcp')}
+              if seenready is not None and myhost == leader:
+                 for rhost, rip in nowready.items():
+                    if rhost != myhost and rhost not in seenready:
+                       subprocess.run(['docker','exec','etcdclient','/TopStor/logmsg.py','Partsu01','info','system',rhost,rip],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                       with open('/root/heartproblem','a') as f:
+                          f.write('\nnode '+rhost+' '+rip+' is ready again: Partsu01 sent '+str(stamp())+'\n')
+              seenready = nowready
+           except Exception as e:
+              print('node-up event failed', e)
 
         # Recovery: ActivePartners that are NOT in knowns were hostlost'd earlier.
         # Nmap them and re-publish membership keys if they're reachable again.
