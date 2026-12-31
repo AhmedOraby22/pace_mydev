@@ -461,21 +461,7 @@ def solvedegradedraid(raid,diskname):
         diskuid = faultdisk[eindex-1].split(':')[1]
     
     
- cmdline2=['/sbin/zpool', 'replace','-f',raid['pool'], diskuid,'/dev/'+dmstup]
- forget=subprocess.run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
- sleep(2)
- cmdline2=['/sbin/zpool', 'offline',raid['pool'],'/dev/'+dmstup]
- forget2=subprocess.run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
- sleep(2)
- cmdline2=['/sbin/zpool', 'detach',raid['pool'],diskuid]
- forget2=subprocess.run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
- sleep(2)
-
- with open('/root/dmproblem','w') as f:
-    f.write('cmdline '+ " ".join(cmdline2)+'\n')
-    f.write('result: '+forget2.stdout.decode()+'\n')
-    f.write('result: '+forget2.stderr.decode()+'\n')
-    f.write('dmstuplst[0]: '+str(dmstuplst)+'\n')
+ forget = replace_and_forget(raid['pool'], diskuid, dmstup, dmstuplst)
  print('forgetting the dead disk result by internal dm stup',forget.stderr.decode())
  print('returncode',forget.returncode,dmstuplst)
  if forget.returncode == 0:
@@ -485,6 +471,34 @@ def solvedegradedraid(raid,diskname):
      dels(etcdip, dmstuplst[0][0], '--prefix')
      #delstolocal(dmstuplst[0][0], '--prefix')
      return  
+
+# QC-FIX F-045 (QX-270): offline and detach ran whatever the replace returned: a failed 'zpool replace' still detached
+# the faulty leg and offlined a device that was never attached. run/pause are parameters so a harness can drive this
+# with a stub (no real zpool call).
+def replace_and_forget(pool, diskuid, dmstup, dmstuplst=None, run=subprocess.run, pause=sleep):
+ cmdline2=['/sbin/zpool', 'replace','-f',pool, diskuid,'/dev/'+dmstup]
+ forget=run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+ pause(2)
+ if forget.returncode != 0:
+  with open('/root/dmproblem','w') as f:
+   f.write('cmdline '+ " ".join(cmdline2)+'\n')
+   f.write('returncode: '+str(forget.returncode)+'\n')
+   f.write('result: '+forget.stderr.decode().strip()+'\n')
+   f.write('skipped: offline /dev/'+dmstup+' and detach '+diskuid+'\n')
+   f.write('dmstuplst[0]: '+str(dmstuplst)+'\n')
+  return forget
+ cmdline2=['/sbin/zpool', 'offline',pool,'/dev/'+dmstup]
+ forget2=run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+ pause(2)
+ cmdline2=['/sbin/zpool', 'detach',pool,diskuid]
+ forget2=run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+ pause(2)
+ with open('/root/dmproblem','w') as f:
+  f.write('cmdline '+ " ".join(cmdline2)+'\n')
+  f.write('result: '+forget2.stdout.decode()+'\n')
+  f.write('result: '+forget2.stderr.decode()+'\n')
+  f.write('dmstuplst[0]: '+str(dmstuplst)+'\n')
+ return forget
 
 def solvetheasks(needtoreplace):
     global leader, leaderip, myhost, myhostip, etcdip
