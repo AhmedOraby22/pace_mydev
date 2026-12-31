@@ -662,6 +662,11 @@ def spare2(*args):
  # `zpool online` the disk is UNAVAIL for ~10 s and this loop replaced it by a dm stub and then by a free spare. Read from
  # the leader (the local copy may lag behind the sync).
  heldnow, _offnow = adminoffline(allinfo, get(leaderip, 'offlinethis', '--prefix'))
+ # F-048: the ready nodes, and the cluster nodes (ActivePartners/) that are not ready = lost
+ readynames = set(str(h[0]).split('/', 1)[1] for h in hosts if isinstance(h, (tuple, list)) and str(h[0]).startswith('ready/'))
+ partners = get(etcdip, 'ActivePartners', '--prefix')
+ lostnodes = set(str(h[0]).split('/', 1)[1] for h in partners if isinstance(h, (tuple, list))
+                 and str(h[0]).startswith('ActivePartners/') and len(str(h[0])) > len('ActivePartners/')) - readynames
  for pool in allinfo['pools']:
     if 'ree' in pool:
         continue
@@ -685,6 +690,12 @@ def spare2(*args):
                 excludeddisks = excludeddisks+','+disk['name']
                 if 'dm-' in disk['name']:
                     disk['host'] = myhost
+                    continue
+                # QC-FIX F-048 (test 2945 QX-339 step 1): right after a take-over the disks of the lost node are UNAVAIL;
+                # they were swapped for a dm zero stub at once and the pool was SUSPENDED (twice, both nodes). A disk whose
+                # host is not ready while a cluster node is lost is waited for (the node returns or is removed), not healed.
+                if lostnodes and str(disk.get('host', '')) not in readynames:
+                    print('not healing', disk['name'], 'of host', disk.get('host', ''), ': node(s) lost:', sorted(lostnodes))
                     continue
                 alloptimized = 'no'
                 solvedegradedraid(allinfo['raids'][raid],disk['name'])
