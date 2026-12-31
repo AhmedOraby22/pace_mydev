@@ -168,6 +168,14 @@ def putzpool():
      snapperiod=[]
      snapperiod=[[x[0],x[1]] for x in periods if volname in x[0]]
      vdict={'fullname':volume[0],'name':volname, 'pool': b[0], 'host':myhost, 'creation':' '.join(volume[1:4]+volume[5:6]),'time':volume[4], 'used':volume[6], 'quota':volume[7], 'usedbysnapshots':volume[8], 'refcompressratio':volume[9], 'prot':volume[10],'available':volume[11], 'referenced':volume[12],'statusmount':volume[13], 'compression':(volume[17] if len(volume) > 17 else '-'), 'dedup':(volume[18] if len(volume) > 18 else '-'), 'snapshots':snaplist, 'snapperiod':snapperiod}
+     # test 2948 step 1 (F-051): the dataset's own address, so a volume whose volumes/ etcd record is missing is still
+     # listed with its address (allphysicalinfo uses it only when the record gives none)
+     try:
+      zipsub = subprocess.run(['zfs','get','-H','-o','value','ip:addr,ip:subnet',volume[0]],stdout=subprocess.PIPE).stdout.decode('utf-8').split()
+      if len(zipsub) == 2 and zipsub[0] != '-':
+       vdict['zipaddress'], vdict['zsubnet'] = zipsub[0], (zipsub[1] if zipsub[1] != '-' else '24')
+     except Exception:
+      pass
      if 'CIFS_' in volume[10]:
         cmdline = 'zfs get ip:addr -H '+volume[0]
         ipaddr=subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8').split()[2]
