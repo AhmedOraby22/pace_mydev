@@ -16,6 +16,9 @@ bootpart=`lsblk -o NAME,MOUNTPOINT | grep boot | awk '{print $1}'`
 bootdisk=${bootpart:2:-1}; 
 echo bootdisk is $bootdisk
 cd /pace
+# test 2953 follow-up (F-060): targetcli wrote DEBUG lines of every call to ~/.targetcli/log.txt (4+ GB, root disk 98%);
+# the file log keeps warnings only (a global preference; no target, LUN or ACL is touched)
+targetcli get global loglevel_file 2>/dev/null | grep -q 'loglevel_file=warning' || targetcli set global loglevel_file=warning >/dev/null 2>&1
 etcdip=`echo $@ | awk '{print $1}'`
 myhost=`echo $@ | awk '{print $2}'`
 actives=`/pace/etcdget.py $etcdip Active --prefix`
