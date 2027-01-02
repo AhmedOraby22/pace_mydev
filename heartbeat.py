@@ -181,6 +181,30 @@ def leadernextlead(knowns):
  dels(leaderip,'sync/nextlead/Add_er','--prefix')
  dosync('sync/nextlead/Add_er_'+choice[0]+'::'+choice[1]+'/request','nextlead_'+str(stamp()))
 
+# test 3041 QX-521 (F-106): FOLLOWER ONLY. The leader writes nextlead/er and syncs it once; a follower's copy that went
+# wrong or missing (a return left '_1', a lost key) was never corrected, and at the next leader stop this follower found
+# no next leader. Every NLCHECK seconds the follower compares its own copy with the leader's and, when the leader's value
+# names a host and differs, writes it to its OWN etcd (never to the leader's) and logs one line.
+NLCHECK = 10
+nlchecked = 0
+def followernextlead():
+ global etcd, leader, leaderip, myhost, myhostip, nextleader, nextleaderip, nlchecked
+ if stamp() - nlchecked < NLCHECK or not myhost or myhost == leader or not myhostip:
+  return
+ nlchecked = stamp()
+ try:
+  leadval = str(get(leaderip, 'nextlead/er')[0])
+  mine = str(get(myhostip, 'nextlead/er')[0])
+ except Exception as e:
+  print('nextlead check failed', e)
+  return
+ if 'dhcp' not in leadval or mine == leadval:
+  return
+ put(myhostip, 'nextlead/er', leadval)
+ nextleader, nextleaderip = splitnext(leadval)
+ with open('/root/heartproblem','a') as f:
+  f.write('\nnextlead/er repaired from the leader: '+mine+' -> '+leadval+' '+str(stamp())+'\n')
+
 def hostlost(host, hostip):
                 global etcd, leader ,leaderip, myhost, myhostip, nextleader, nextleaderip
                 # QSD5.393 (test 615 QX-016): the leader once ran this for ITSELF (its own etcd did not answer for 61 s under
@@ -340,6 +364,8 @@ def heartbeat(*args):
            hostlost(leader, leaderip)
         elif myhost == leader:
            leadernextlead(knowns)
+        else:
+           followernextlead()
         if tries >= 10:
            try:
               nowready = {str(k[0]).split('/',1)[1]: str(k[1]) for k in knowns
