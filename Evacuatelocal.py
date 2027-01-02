@@ -33,6 +33,12 @@ def setall(hostn,*arg):
     # evacuated host stayed. Use leaderip on the leader, as hostlost.sh does.
     etcdip = leaderip if (leader and leader == myhost and leaderip) else myip
     deli(etcdip,"",hostn)
+    # test 2979 QX-382 step 1 (F-070): the evacuation ended without its success row: only Evacuatebyleader.setall (never
+    # called) sent Evacuaesu01. The leader logs it here once the host's keys are gone (arg[0] = the requesting user).
+    if leader and leader == myhost:
+     import logmsg
+     logmsg.initlog(leaderip, myhost)
+     logmsg.sendlog('Evacuaesu01','info',arg[0] if arg else 'system',hostn)
 
 if __name__=='__main__':
  setall(*sys.argv[1:])
