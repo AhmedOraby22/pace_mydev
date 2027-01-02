@@ -35,10 +35,26 @@ def setall(hostn,*arg):
     deli(etcdip,"",hostn)
     # test 2979 QX-382 step 1 (F-070): the evacuation ended without its success row: only Evacuatebyleader.setall (never
     # called) sent Evacuaesu01. The leader logs it here once the host's keys are gone (arg[0] = the requesting user).
+    # F-070b (same step, re-run): the clean-up can run while the evacuated node is still going down; its last sync pass
+    # then writes its acknowledgements (sync/*/initial/request/<host>) again after the delete (75 keys were left). The
+    # leader deletes again for one minute, and every stage is traced in /root/evacuatelocal.log.
     if leader and leader == myhost:
-     import logmsg
-     logmsg.initlog(leaderip, myhost)
-     logmsg.sendlog('Evacuaesu01','info',arg[0] if arg else 'system',hostn)
+     import time, traceback
+     def trace(msg):
+      with open('/root/evacuatelocal.log','a') as f:
+       f.write(time.strftime('%m/%d/%Y %H:%M:%S')+' '+hostn+' '+msg+'\n')
+     trace('deleted keys on '+etcdip)
+     for _ in range(6):
+      time.sleep(10)
+      deli(etcdip,"",hostn)
+     trace('deleted again for 60 s')
+     try:
+      import logmsg
+      logmsg.initlog(leaderip, myhost)
+      logmsg.sendlog('Evacuaesu01','info',arg[0] if arg else 'system',hostn)
+      trace('Evacuaesu01 sent')
+     except Exception:
+      trace('Evacuaesu01 failed: '+traceback.format_exc().replace('\n',' | ')[-400:])
 
 if __name__=='__main__':
  setall(*sys.argv[1:])
