@@ -48,11 +48,12 @@ def setall(hostn,*arg):
       time.sleep(10)
       deli(etcdip,"",hostn)
      trace('deleted again for 60 s')
+     # F-070c: pace/logmsg.py is an old copy that only sends the row (the notification key got it, no row was written);
+     # the row goes through /TopStor/logmsg.py (stores log/<id> first, then sends), as heartbeat.py does for Partst02
      try:
-      import logmsg
-      logmsg.initlog(leaderip, myhost)
-      logmsg.sendlog('Evacuaesu01','info',arg[0] if arg else 'system',hostn)
-      trace('Evacuaesu01 sent')
+      r = subprocess.run(['docker','exec','etcdclient','/TopStor/logmsg.py','Evacuaesu01','info',arg[0] if arg else 'system',hostn],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+      trace('Evacuaesu01 sent rc='+str(r.returncode)+' '+r.stdout.decode('utf-8','replace')[-200:].replace('\n',' '))
      except Exception:
       trace('Evacuaesu01 failed: '+traceback.format_exc().replace('\n',' | ')[-400:])
 
