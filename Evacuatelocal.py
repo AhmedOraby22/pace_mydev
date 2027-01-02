@@ -23,6 +23,17 @@ def setall(hostn,*arg):
   put(leaderip, 'rebootme/'+hostn,'pls_fromevacuate')
   cmdline=['/TopStor/docker_setup.sh','reset']
   #result=subprocess.run(cmdline,stdout=subprocess.PIPE)
+ elif leader and leader == myhost and not __import__('os').environ.get('QC_EVAC_BG'):
+    # test 2982 QX-396 step 1 (F-070e): on the leader this clean-up ran inside the checksyncs pass (removetargetdisks,
+    # hostlost, the 60 s repeat delete of F-070b, the log row): the pass, and every other sync request and the isinsync
+    # check behind it, waited minutes (isinsync 'no' after 272 s). The leader runs it detached (this file again, with
+    # QC_EVAC_BG=1) and the pass goes on at once.
+    import os
+    env = dict(os.environ, QC_EVAC_BG='1')
+    subprocess.Popen([sys.executable, '/pace/Evacuatelocal.py', hostn] + list(arg), env=env, cwd='/pace',
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    with open('/root/evacuatelocal.log','a') as f:
+     f.write(datetime.datetime.now().strftime('%m/%d/%Y %H:%M:%S')+' '+hostn+' clean-up started in the background\n')
  else:
     cmdline=['/pace/removetargetdisks.sh', hostn, hostip]
     result=subprocess.run(cmdline,stdout=subprocess.PIPE)
