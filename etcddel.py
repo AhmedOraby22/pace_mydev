@@ -17,13 +17,23 @@ def etcddel(etcd, *args):
  else:
   cmdline=['etcdctl','--user=root:YN-Password_123','--endpoints='+endpoints,'get',args[0]]
   cmdline=['etcdctl','--endpoints='+endpoints,'get',args[0]]
+ # test 2979 QX-382 step 1 (F-070d): the text output is one line per key and one per value; a key or value with a newline
+ # (old junk such as sync/ntp/HostManualconfigNTP__q098<newline>x/...) shifted every pair after it, so a filtered delete
+ # (etcddel <ip> '' <host>) missed the keys it should delete (61 of an evacuated host were left). Read JSON (base64).
+ cmdline = cmdline + ['-w','json']
  try:
     result=subprocess.run(cmdline,stdout=subprocess.PIPE, timeout=2)
  except:
     print('no reachable')
     return
- mylist=str(result.stdout.decode()).replace('\n\n','\n').split('\n')
- zipped=zip(mylist[0::2],mylist[1::2])
+ import base64
+ try:
+  kvs = json.loads(result.stdout.decode() or '{}').get('kvs', [])
+ except Exception:
+  kvs = []
+ pairs = [ (base64.b64decode(kv.get('key','')).decode('utf-8','replace'), base64.b64decode(kv.get('value','')).decode('utf-8','replace')) for kv in kvs ]
+ mylist = [ k for k, v in pairs ] or ['']
+ zipped = pairs
  if mylist==['']:
   print('-1')
   return '-1'
